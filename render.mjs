@@ -69,8 +69,17 @@ async function film(job, file, clip, outFile) {
     await writeFile(path.join(pub, `${i}.jpg`), await file(b.frame));
     if (b.back && b.front) {
       await writeFile(path.join(pub, `${i}-back.jpg`), await file(b.back));
-      await writeFile(path.join(pub, `${i}-front.png`), await file(b.front));
-      Object.assign(beat, { back: `job/${i}-back.jpg`, front: `job/${i}-front.png` });
+      // Cut-out layers arrive as PNG or WebP; the file is named for what it really is.
+      const layer = async (ref, name) => {
+        const bytes = await file(ref);
+        const ext = bytes.subarray(8, 12).toString("latin1") === "WEBP" ? "webp" : "png";
+        await writeFile(path.join(pub, `${i}-${name}.${ext}`), bytes);
+        return `job/${i}-${name}.${ext}`;
+      };
+      Object.assign(beat, { back: `job/${i}-back.jpg`, front: await layer(b.front, "front") });
+      if (b.mid) beat.mid = await layer(b.mid, "mid");
+      if (typeof b.move === "string") beat.move = b.move;
+      if (Array.isArray(b.fx)) beat.fx = b.fx.filter((x) => typeof x === "string").slice(0, 3);
     }
     if (b.video) {
       try {
@@ -84,7 +93,7 @@ async function film(job, file, clip, outFile) {
     beat.seconds = await speak(b.say, path.join(pub, `${i}.wav`));
     beats.push(beat);
   }
-  const inputProps = { beats, ink: job.ink, paper: job.paper };
+  const inputProps = { beats, ink: job.ink, paper: job.paper, finish: job.finish === "film" ? "film" : "paper" };
   const { bundle } = await import("@remotion/bundler");
   const { renderMedia, selectComposition } = await import("@remotion/renderer");
   const serveUrl = await bundle({ entryPoint: path.join(here, "src", "index.tsx"), publicDir: path.join(here, "public") });
