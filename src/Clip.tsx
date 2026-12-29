@@ -1,4 +1,4 @@
-import { AbsoluteFill, Audio, Img, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Audio, Img, Loop, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
 import { loadFont } from "@remotion/google-fonts/Anton";
 
 const { fontFamily } = loadFont("normal", { weights: ["400"], subsets: ["latin"] });
@@ -9,7 +9,18 @@ const GAP = 0.22;
 /** Captions show this many words at a time, like the short videos people already watch. */
 const CHUNK = 3;
 
-export type Beat = { img: string; audio: string; seconds: number; say: string };
+export type Beat = {
+  img: string;
+  audio: string;
+  seconds: number;
+  say: string;
+  /** Drawn looks: scenery and subject as two layers, moved apart for depth. */
+  back?: string;
+  front?: string;
+  /** Real footage look: a video file and its length. */
+  video?: string;
+  videoSeconds?: number;
+};
 export type ClipProps = { beats: Beat[]; ink: string; paper: string };
 
 const framesOf = (b: Beat) => Math.round((b.seconds + GAP) * FPS);
@@ -63,18 +74,82 @@ function Captions({ beat }: { beat: Beat }) {
   );
 }
 
+const fill = { width: "100%", height: "100%", objectFit: "cover" } as const;
+
+/** Paper grain and a soft dark edge, so flat drawings feel like something physical under a lamp. */
+function Paper() {
+  return (
+    <>
+      <AbsoluteFill style={{ mixBlendMode: "multiply", opacity: 0.16 }}>
+        <svg width="100%" height="100%">
+          <filter id="grain">
+            <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="7" />
+            <feColorMatrix type="saturate" values="0" />
+          </filter>
+          <rect width="100%" height="100%" filter="url(#grain)" />
+        </svg>
+      </AbsoluteFill>
+      <AbsoluteFill style={{ background: "radial-gradient(ellipse at 50% 42%, rgba(0,0,0,0) 55%, rgba(40,25,10,0.28) 100%)" }} />
+    </>
+  );
+}
+
+function Picture({ beat, n }: { beat: Beat; n: number }) {
+  const frame = useCurrentFrame();
+  const len = framesOf(beat);
+  const dir = n % 2 ? 1 : -1;
+  if (beat.video) {
+    // Real footage: played silent under the voice, repeated if it is shorter than the line, darkened a little so captions read.
+    const clipFrames = Math.max(45, Math.floor(((beat.videoSeconds ?? 8) - 0.6) * FPS));
+    return (
+      <AbsoluteFill style={{ backgroundColor: "#000" }}>
+        <Loop durationInFrames={clipFrames}>
+          <OffthreadVideo src={staticFile(beat.video)} muted style={{ ...fill, transform: `scale(${interpolate(frame, [0, len], [1.02, 1.08])})` }} />
+        </Loop>
+        <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(0,0,0,0.18) 0%, rgba(0,0,0,0.05) 35%, rgba(0,0,0,0.45) 78%, rgba(0,0,0,0.55) 100%)" }} />
+      </AbsoluteFill>
+    );
+  }
+  if (beat.back && beat.front) {
+    // Paper theatre: the scenery slides one way, the subject the other and a little more, with a shadow between them.
+    const bx = interpolate(frame, [0, len], [-22 * dir, 22 * dir]);
+    const fx = interpolate(frame, [0, len], [16 * dir, -16 * dir]);
+    const fz = interpolate(frame, [0, len], [1.0, 1.07]);
+    const rise = interpolate(frame, [0, 9], [46, 0], { extrapolateRight: "clamp" });
+    const bob = Math.sin(frame / 17) * 5;
+    return (
+      <AbsoluteFill>
+        <Img src={staticFile(beat.back)} style={{ ...fill, transform: `scale(1.12) translateX(${bx}px)` }} />
+        <Img
+          src={staticFile(beat.front)}
+          style={{ ...fill, position: "absolute", inset: 0, transform: `translate(${fx}px, ${rise + bob}px) scale(${fz})`, filter: "drop-shadow(0 22px 16px rgba(30,20,10,0.32))", opacity: interpolate(frame, [0, 6], [0, 1], { extrapolateRight: "clamp" }) }}
+        />
+        <Paper />
+      </AbsoluteFill>
+    );
+  }
+  // One flat picture: a slow push or pull, alternating, so it never sits dead on screen.
+  const z = interpolate(frame, [0, len], n % 2 ? [1.14, 1.03] : [1.03, 1.14]);
+  const x = interpolate(frame, [0, len], n % 3 === 0 ? [-12, 12] : [10, -10]);
+  return (
+    <AbsoluteFill>
+      <Img src={staticFile(beat.img)} style={{ ...fill, transform: `scale(${z}) translateX(${x}px)` }} />
+      <Paper />
+    </AbsoluteFill>
+  );
+}
+
+/** How long one scene keeps showing under the next, for a soft cut. */
+const BLEND = 7;
+
 function Scene({ beat, n }: { beat: Beat; n: number }) {
   const frame = useCurrentFrame();
   const len = framesOf(beat);
-  // A slow push or pull on each picture, alternating, so a still frame never sits dead on screen.
-  const z = interpolate(frame, [0, len], n % 2 ? [1.14, 1.03] : [1.03, 1.14]);
-  const x = interpolate(frame, [0, len], n % 3 === 0 ? [-12, 12] : [10, -10]);
-  const fade = interpolate(frame, [0, 5], [0, 1], { extrapolateRight: "clamp" });
   return (
-    <AbsoluteFill>
-      <Img src={staticFile(beat.img)} style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${z}) translateX(${x}px)`, opacity: n === 0 ? 1 : fade }} />
+    <AbsoluteFill style={{ opacity: n === 0 ? 1 : interpolate(frame, [0, BLEND], [0, 1], { extrapolateRight: "clamp" }) }}>
+      <Picture beat={beat} n={n} />
       <Audio src={staticFile(beat.audio)} />
-      <Captions beat={beat} />
+      {frame < len && <Captions beat={beat} />}
     </AbsoluteFill>
   );
 }
@@ -87,7 +162,7 @@ export function Clip({ beats, paper }: ClipProps) {
         const at = from;
         from += framesOf(b);
         return (
-          <Sequence key={i} from={at} durationInFrames={framesOf(b)}>
+          <Sequence key={i} from={at} durationInFrames={framesOf(b) + (i < beats.length - 1 ? BLEND : 0)}>
             <Scene beat={b} n={i} />
           </Sequence>
         );

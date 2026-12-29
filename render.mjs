@@ -44,16 +44,45 @@ async function speak(text, file) {
   return audio.audio.length / audio.sampling_rate;
 }
 
-/** Builds one video. `frameBytes(beat, i)` returns that beat's picture. Returns the MP4's path. */
-async function film(job, frameBytes, outFile) {
+/** Footage is only ever fetched from the stock library's own servers, and never a huge file. */
+async function footage(url) {
+  const u = new URL(url);
+  if (u.protocol !== "https:" || !(u.hostname === "pexels.com" || u.hostname.endsWith(".pexels.com"))) throw new Error("Footage from an unexpected place was refused.");
+  const res = await fetch(u, { redirect: "follow" });
+  if (!res.ok) throw new Error(`A footage file answered ${res.status}.`);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (bytes.length > 80_000_000) throw new Error("A footage file was too large.");
+  return bytes;
+}
+
+/**
+ * Builds one video. `file(ref)` returns the bytes of one of the job's own pictures; `clip(ref)` returns the
+ * bytes of a footage file. Returns the MP4's path.
+ */
+async function film(job, file, clip, outFile) {
   const pub = path.join(here, "public", "job");
   await rm(pub, { recursive: true, force: true });
   await mkdir(pub, { recursive: true });
   const beats = [];
   for (const [i, b] of job.beats.entries()) {
-    await writeFile(path.join(pub, `${i}.jpg`), await frameBytes(b, i));
-    const seconds = await speak(b.say, path.join(pub, `${i}.wav`));
-    beats.push({ img: `job/${i}.jpg`, audio: `job/${i}.wav`, seconds, say: b.say });
+    const beat = { img: `job/${i}.jpg`, audio: `job/${i}.wav`, say: b.say };
+    await writeFile(path.join(pub, `${i}.jpg`), await file(b.frame));
+    if (b.back && b.front) {
+      await writeFile(path.join(pub, `${i}-back.jpg`), await file(b.back));
+      await writeFile(path.join(pub, `${i}-front.png`), await file(b.front));
+      Object.assign(beat, { back: `job/${i}-back.jpg`, front: `job/${i}-front.png` });
+    }
+    if (b.video) {
+      try {
+        await writeFile(path.join(pub, `${i}.mp4`), await clip(b.video));
+        Object.assign(beat, { video: `job/${i}.mp4`, videoSeconds: Number(b.videoSeconds) || 8 });
+      } catch (e) {
+        // One missing clip does not sink the film: that scene shows its still picture instead.
+        console.error(`Scene ${i + 1}: ${e instanceof Error ? e.message : e} Using the still.`);
+      }
+    }
+    beat.seconds = await speak(b.say, path.join(pub, `${i}.wav`));
+    beats.push(beat);
   }
   const inputProps = { beats, ink: job.ink, paper: job.paper };
   const { bundle } = await import("@remotion/bundler");
@@ -61,8 +90,9 @@ async function film(job, frameBytes, outFile) {
   const serveUrl = await bundle({ entryPoint: path.join(here, "src", "index.tsx"), publicDir: path.join(here, "public") });
   const composition = await selectComposition({ serveUrl, id: "Clip", inputProps });
   await mkdir(path.dirname(outFile), { recursive: true });
-  // crf 27 keeps a 40-second film to a few megabytes, which is plenty for a phone screen.
-  await renderMedia({ composition, serveUrl, codec: "h264", crf: 27, audioCodec: "aac", audioBitrate: "96k", outputLocation: outFile, inputProps, logLevel: "error" });
+  // Real footage has far more detail than a drawing, so it gets a tighter squeeze to stay a few megabytes.
+  const moving = beats.some((b) => b.video);
+  await renderMedia({ composition, serveUrl, codec: "h264", crf: moving ? 30 : 27, audioCodec: "aac", audioBitrate: "96k", outputLocation: outFile, inputProps, logLevel: "error" });
   await rm(pub, { recursive: true, force: true });
   return { file: outFile, seconds: beats.reduce((n, b) => n + b.seconds, 0) };
 }
@@ -70,7 +100,8 @@ async function film(job, frameBytes, outFile) {
 async function local(file) {
   const job = JSON.parse(await readFile(file, "utf8"));
   const dir = path.dirname(path.resolve(file));
-  const out = await film(job, (b) => readFile(path.resolve(dir, b.frame)), path.join(here, "out", "local.mp4"));
+  const read = (ref) => readFile(path.resolve(dir, ref));
+  const out = await film(job, read, read, path.join(here, "out", "local.mp4"));
   console.log(`Built ${out.file}: ${out.seconds.toFixed(1)} s of voice, ${((await stat(out.file)).size / 1e6).toFixed(2)} MB.`);
 }
 
@@ -80,7 +111,7 @@ async function queue() {
     if (!job) return console.log(n ? `Done: ${n} built, none left.` : "Nothing waiting.");
     console.log(`Building video ${n + 1} (${job.beats.length} scenes).`);
     try {
-      const out = await film(job, async (b) => Buffer.from(await (await site(`?file=${b.frame}`)).arrayBuffer()), path.join(here, "out", "clip.mp4"));
+      const out = await film(job, async (id) => Buffer.from(await (await site(`?file=${id}`)).arrayBuffer()), footage, path.join(here, "out", "clip.mp4"));
       const bytes = await readFile(out.file);
       const of = Math.ceil(bytes.length / PART);
       for (let p = 0; p < of; p++) {
