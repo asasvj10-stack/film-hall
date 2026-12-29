@@ -21,11 +21,15 @@ export type Beat = {
   /** How the subject moves, and what fills the air. */
   move?: string;
   fx?: string[];
+  /** A real archive photograph laid over the scene for a moment. */
+  photo?: string;
+  /** Short sound effects for this scene, by file. */
+  sfx?: string;
   /** Real footage look: a video file and its length. */
   video?: string;
   videoSeconds?: number;
 };
-export type ClipProps = { beats: Beat[]; ink: string; paper: string; finish?: string };
+export type ClipProps = { beats: Beat[]; ink: string; paper: string; finish?: string; banner?: string };
 
 const framesOf = (b: Beat) => Math.round((b.seconds + GAP) * FPS);
 export const totalFrames = (beats: Beat[]) => beats.reduce((n, b) => n + framesOf(b), 0);
@@ -291,6 +295,41 @@ function Picture({ beat, n, finish }: { beat: Beat; n: number; finish?: string }
   );
 }
 
+/**
+ * A real photograph, shown like a print dropped onto the table: it lands a third of the way into the scene,
+ * drifts slowly, and lifts away before the scene ends.
+ */
+function Print({ beat, n }: { beat: Beat; n: number }) {
+  const f = useCurrentFrame();
+  const len = framesOf(beat);
+  if (!beat.photo) return null;
+  const inAt = Math.min(Math.round(len * 0.22), 24);
+  const outAt = len - 8;
+  if (f < inAt || f > outAt) return null;
+  const land = interpolate(f, [inAt, inAt + 7], [0, 1], { extrapolateRight: "clamp" });
+  const lift = interpolate(f, [outAt - 6, outAt], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const tilt = (n % 2 ? 1 : -1) * 2.4;
+  return (
+    <AbsoluteFill style={{ alignItems: "center", paddingTop: 300, opacity: Math.min(land, lift) }}>
+      <div style={{ width: 860, padding: "22px 22px 30px", background: "#f4efe2", boxShadow: "0 30px 60px rgba(0,0,0,0.55)", transform: `translateY(${(1 - land) * -80}px) rotate(${tilt + (1 - land) * 5}deg) scale(${interpolate(f, [inAt, outAt], [1.0, 1.06])})` }}>
+        <Img src={staticFile(beat.photo)} style={{ width: "100%", maxHeight: 760, objectFit: "cover", display: "block", filter: "contrast(1.05)" }} />
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+/** The hook as a few words at the top for the first seconds, so a viewer with the sound off still gets it. */
+function Banner({ text }: { text: string }) {
+  const f = useCurrentFrame();
+  const show = Math.min(interpolate(f, [0, 5], [0, 1], { extrapolateRight: "clamp" }), interpolate(f, [84, 96], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }));
+  if (!text || show <= 0) return null;
+  return (
+    <AbsoluteFill style={{ alignItems: "center", paddingTop: 250, opacity: show }}>
+      <div style={{ fontFamily, fontSize: 82, lineHeight: 1.05, textTransform: "uppercase", textAlign: "center", color: "#111", background: "#ffd84a", padding: "14px 34px", maxWidth: 900, transform: `rotate(-2deg) scale(${interpolate(f, [0, 6], [1.25, 1], { extrapolateRight: "clamp" })})`, boxShadow: "0 10px 0 rgba(0,0,0,0.35)" }}>{text}</div>
+    </AbsoluteFill>
+  );
+}
+
 /** How long one scene keeps showing under the next, for a soft cut. */
 const BLEND = 7;
 
@@ -299,14 +338,19 @@ function Scene({ beat, n, finish }: { beat: Beat; n: number; finish?: string }) 
   const len = framesOf(beat);
   return (
     <AbsoluteFill style={{ opacity: n === 0 ? 1 : interpolate(frame, [0, BLEND], [0, 1], { extrapolateRight: "clamp" }) }}>
-      <Picture beat={beat} n={n} finish={finish} />
+      {/* A long scene gets a second shot: the picture punches in halfway, so something changes every two to four seconds. */}
+      <AbsoluteFill style={{ transform: len > 3.4 * FPS && frame >= Math.round(len / 2) && !beat.video ? `scale(1.16) translateY(${n % 2 ? -26 : 20}px)` : undefined }}>
+        <Picture beat={beat} n={n} finish={finish} />
+      </AbsoluteFill>
+      <Print beat={beat} n={n} />
       <Audio src={staticFile(beat.audio)} />
+      {beat.sfx && <Audio src={staticFile(beat.sfx)} volume={0.5} />}
       {frame < len && <Captions beat={beat} />}
     </AbsoluteFill>
   );
 }
 
-export function Clip({ beats, paper, finish }: ClipProps) {
+export function Clip({ beats, paper, finish, banner }: ClipProps) {
   let from = 0;
   return (
     <AbsoluteFill style={{ backgroundColor: paper }}>
@@ -316,6 +360,7 @@ export function Clip({ beats, paper, finish }: ClipProps) {
         return (
           <Sequence key={i} from={at} durationInFrames={framesOf(b) + (i < beats.length - 1 ? BLEND : 0)}>
             <Scene beat={b} n={i} finish={finish} />
+            {i === 0 && banner ? <Banner text={banner} /> : null}
           </Sequence>
         );
       })}

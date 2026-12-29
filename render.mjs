@@ -34,12 +34,40 @@ async function site(pathAndQuery, init = {}) {
 }
 
 let tts;
-async function speak(text, file) {
+/** A short sound made from scratch, so nothing is borrowed: a whoosh for a cut, a low hit for the opening. */
+async function sound(kind, file) {
+  const rate = 24000;
+  const n = Math.round(rate * (kind === "hit" ? 0.7 : 0.38));
+  const pcm = Buffer.alloc(n * 2);
+  let low = 0;
+  let seed = 7;
+  for (let i = 0; i < n; i++) {
+    const t = i / n;
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    const noise = (seed / 0x3fffffff - 1);
+    let v;
+    if (kind === "hit") {
+      v = Math.sin(2 * Math.PI * (70 - 34 * t) * (i / rate)) * Math.exp(-5 * t) * 0.9 + noise * Math.exp(-40 * t) * 0.3;
+    } else {
+      // Filtered noise that opens up and closes again.
+      const k = 0.04 + 0.5 * Math.sin(Math.PI * t) ** 2;
+      low += k * (noise - low);
+      v = low * Math.sin(Math.PI * t) ** 2 * 0.8;
+    }
+    pcm.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(v * 32767))), i * 2);
+  }
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0); head.writeUInt32LE(36 + pcm.length, 4); head.write("WAVEfmt ", 8); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write("data", 36); head.writeUInt32LE(pcm.length, 40);
+  await writeFile(file, Buffer.concat([head, pcm]));
+}
+
+async function speak(text, file, speed = 1.08) {
   if (!tts) {
     const { KokoroTTS } = await import("kokoro-js");
     tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: "q8", device: "cpu" });
   }
-  const audio = await tts.generate(text, { voice: VOICE, speed: 1.06 });
+  const audio = await tts.generate(text, { voice: VOICE, speed });
   await audio.save(file);
   return audio.audio.length / audio.sampling_rate;
 }
@@ -63,6 +91,8 @@ async function film(job, file, clip, outFile) {
   const pub = path.join(here, "public", "job");
   await rm(pub, { recursive: true, force: true });
   await mkdir(pub, { recursive: true });
+  await sound("hit", path.join(pub, "hit.wav"));
+  await sound("whoosh", path.join(pub, "whoosh.wav"));
   const beats = [];
   for (const [i, b] of job.beats.entries()) {
     const beat = { img: `job/${i}.jpg`, audio: `job/${i}.wav`, say: b.say };
@@ -78,6 +108,13 @@ async function film(job, file, clip, outFile) {
       };
       Object.assign(beat, { back: `job/${i}-back.jpg`, front: await layer(b.front, "front") });
       if (b.mid) beat.mid = await layer(b.mid, "mid");
+    }
+    beat.sfx = i === 0 ? "job/hit.wav" : "job/whoosh.wav";
+    if (b.photo) {
+      await writeFile(path.join(pub, `${i}-photo.jpg`), await file(b.photo));
+      beat.photo = `job/${i}-photo.jpg`;
+    }
+    if (b.back && b.front) {
       if (typeof b.move === "string") beat.move = b.move;
       if (Array.isArray(b.fx)) beat.fx = b.fx.filter((x) => typeof x === "string").slice(0, 3);
     }
@@ -90,10 +127,10 @@ async function film(job, file, clip, outFile) {
         console.error(`Scene ${i + 1}: ${e instanceof Error ? e.message : e} Using the still.`);
       }
     }
-    beat.seconds = await speak(b.say, path.join(pub, `${i}.wav`));
+    beat.seconds = await speak(b.say, path.join(pub, `${i}.wav`), i === job.beats.length - 1 ? 1.0 : 1.08);
     beats.push(beat);
   }
-  const inputProps = { beats, ink: job.ink, paper: job.paper, finish: job.finish === "film" ? "film" : "paper" };
+  const inputProps = { beats, ink: job.ink, paper: job.paper, finish: job.finish === "film" ? "film" : "paper", banner: typeof job.banner === "string" ? job.banner.slice(0, 48) : "" };
   const { bundle } = await import("@remotion/bundler");
   const { renderMedia, selectComposition } = await import("@remotion/renderer");
   const serveUrl = await bundle({ entryPoint: path.join(here, "src", "index.tsx"), publicDir: path.join(here, "public") });
