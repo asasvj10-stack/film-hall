@@ -1,0 +1,20 @@
+{
+  "name": "film-hall",
+  "private": true,
+  "type": "module",
+  "description": "Builds short narrated videos: Kokoro reads each line aloud, Remotion times the captions and renders the film. Runs on GitHub Actions.",
+  "scripts": {
+    "film": "node render.mjs",
+    "studio": "remotion studio src/index.tsx"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.552",
+    "@remotion/cli": "4.0.552",
+    "@remotion/google-fonts": "4.0.552",
+    "@remotion/renderer": "4.0.552",
+    "kokoro-js": "1.2.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.552"
+  }
+}

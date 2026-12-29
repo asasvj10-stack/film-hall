@@ -1,0 +1,54 @@
+# Every 20 minutes: ask the queue whether a video is waiting. If none, stop within seconds.
+# No password is stored: the run proves who it is with the identity token GitHub signs for it (id-token).
+# The log never shows titles or scripts.
+name: film
+on:
+  schedule:
+    - cron: "7,27,47 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+  actions: write
+concurrency:
+  group: film
+  cancel-in-progress: false
+env:
+  SITE_URL: ${{ secrets.SITE_URL }}
+jobs:
+  film:
+    # Only this repository runs it, never a copy.
+    if: github.repository_id == 1516884095 && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - id: ask
+        run: |
+          T=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=film-hall" | jq -r .value)
+          J=$(curl -sf -H "Authorization: Bearer $T" "$SITE_URL/api/clips/render" | jq -r '.job.clipId // empty')
+          echo "waiting=${J:+yes}" >> "$GITHUB_OUTPUT"
+      # GitHub switches off timed jobs in a repository with no activity for 60 days. Once a day, switch it back on ahead of that.
+      - if: github.event_name == 'schedule' && github.event.schedule != '' && steps.ask.outputs.waiting != 'yes'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(date -u +%H)" = "05" ] && [ "$(date -u +%M)" -lt 20 ]; then gh api -X PUT "repos/${{ github.repository }}/actions/workflows/film.yml/enable"; fi
+      - uses: actions/checkout@v4
+        if: steps.ask.outputs.waiting == 'yes'
+      - uses: actions/setup-node@v4
+        if: steps.ask.outputs.waiting == 'yes'
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.ask.outputs.waiting == 'yes'
+        run: npm ci
+      - uses: actions/cache@v4
+        if: steps.ask.outputs.waiting == 'yes'
+        with:
+          path: |
+            node_modules/@huggingface/transformers/.cache
+            node_modules/.remotion
+          key: models-${{ hashFiles('package-lock.json') }}
+      - if: steps.ask.outputs.waiting == 'yes'
+        run: npx remotion browser ensure && node render.mjs

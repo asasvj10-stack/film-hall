@@ -1,0 +1,102 @@
+// Film hall. Asks a website for the next video to build, reads each line aloud with Kokoro
+// (a free open-source voice), builds the film with Remotion, and hands the MP4 back in pieces.
+//
+//   node render.mjs                    on GitHub Actions: works through the site's queue (up to MAX_JOBS videos)
+//   node render.mjs --local job.json   on a computer: builds one video from a file into out/, uploads nothing
+//
+// Nothing here costs money and no password is stored: on GitHub the run proves who it is with the short-lived
+// token GitHub signs for it. Scripts and titles are never printed, so the run's log stays empty of the business.
+import { mkdir, readFile, rm, writeFile, copyFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+// Where the queue lives. Kept as a repository secret, so it is not in this public code or in the logs.
+const SITE = (process.env.SITE_URL ?? "").replace(/\/$/, "");
+const AUDIENCE = process.env.OIDC_AUDIENCE ?? "film-hall";
+const VOICE = process.env.VOICE ?? "am_michael";
+const MAX_JOBS = Number(process.env.MAX_JOBS ?? 4);
+const PART = 3_000_000;
+
+/** A fresh identity token for every request: they only live a few minutes and a film takes longer than that. */
+async function token() {
+  const url = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  const ask = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (!url || !ask) throw new Error("No GitHub identity here. Run on GitHub Actions, or use --local.");
+  const res = await fetch(`${url}&audience=${AUDIENCE}`, { headers: { authorization: `bearer ${ask}` } });
+  if (!res.ok) throw new Error(`GitHub would not give an identity token (${res.status}).`);
+  return (await res.json()).value;
+}
+async function site(pathAndQuery, init = {}) {
+  const res = await fetch(`${SITE}/api/clips/render${pathAndQuery}`, { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${await token()}` } });
+  if (!res.ok) throw new Error(`The site answered ${res.status} to ${pathAndQuery.replace(/[0-9a-f-]{36}/g, "…")}.`);
+  return res;
+}
+
+let tts;
+async function speak(text, file) {
+  if (!tts) {
+    const { KokoroTTS } = await import("kokoro-js");
+    tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: "q8", device: "cpu" });
+  }
+  const audio = await tts.generate(text, { voice: VOICE, speed: 1.06 });
+  await audio.save(file);
+  return audio.audio.length / audio.sampling_rate;
+}
+
+/** Builds one video. `frameBytes(beat, i)` returns that beat's picture. Returns the MP4's path. */
+async function film(job, frameBytes, outFile) {
+  const pub = path.join(here, "public", "job");
+  await rm(pub, { recursive: true, force: true });
+  await mkdir(pub, { recursive: true });
+  const beats = [];
+  for (const [i, b] of job.beats.entries()) {
+    await writeFile(path.join(pub, `${i}.jpg`), await frameBytes(b, i));
+    const seconds = await speak(b.say, path.join(pub, `${i}.wav`));
+    beats.push({ img: `job/${i}.jpg`, audio: `job/${i}.wav`, seconds, say: b.say });
+  }
+  const inputProps = { beats, ink: job.ink, paper: job.paper };
+  const { bundle } = await import("@remotion/bundler");
+  const { renderMedia, selectComposition } = await import("@remotion/renderer");
+  const serveUrl = await bundle({ entryPoint: path.join(here, "src", "index.tsx"), publicDir: path.join(here, "public") });
+  const composition = await selectComposition({ serveUrl, id: "Clip", inputProps });
+  await mkdir(path.dirname(outFile), { recursive: true });
+  // crf 27 keeps a 40-second film to a few megabytes, which is plenty for a phone screen.
+  await renderMedia({ composition, serveUrl, codec: "h264", crf: 27, audioCodec: "aac", audioBitrate: "96k", outputLocation: outFile, inputProps, logLevel: "error" });
+  await rm(pub, { recursive: true, force: true });
+  return { file: outFile, seconds: beats.reduce((n, b) => n + b.seconds, 0) };
+}
+
+async function local(file) {
+  const job = JSON.parse(await readFile(file, "utf8"));
+  const dir = path.dirname(path.resolve(file));
+  const out = await film(job, (b) => readFile(path.resolve(dir, b.frame)), path.join(here, "out", "local.mp4"));
+  console.log(`Built ${out.file}: ${out.seconds.toFixed(1)} s of voice, ${((await stat(out.file)).size / 1e6).toFixed(2)} MB.`);
+}
+
+async function queue() {
+  for (let n = 0; n < MAX_JOBS; n++) {
+    const { job } = await (await site("")).json();
+    if (!job) return console.log(n ? `Done: ${n} built, none left.` : "Nothing waiting.");
+    console.log(`Building video ${n + 1} (${job.beats.length} scenes).`);
+    try {
+      const out = await film(job, async (b) => Buffer.from(await (await site(`?file=${b.frame}`)).arrayBuffer()), path.join(here, "out", "clip.mp4"));
+      const bytes = await readFile(out.file);
+      const of = Math.ceil(bytes.length / PART);
+      for (let p = 0; p < of; p++) {
+        await site(`?clip=${job.clipId}&part=${p}&of=${of}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes.subarray(p * PART, (p + 1) * PART) });
+      }
+      console.log(`Handed in: ${out.seconds.toFixed(1)} s, ${(bytes.length / 1e6).toFixed(2)} MB in ${of} piece(s).`);
+    } catch (e) {
+      // Tell the site, so one bad video is set aside after two tries instead of blocking the queue for ever.
+      const why = e instanceof Error ? e.message : String(e);
+      console.error(`Failed: ${why}`);
+      await site(`?clip=${job.clipId}&failed=1`, { method: "POST", body: why.slice(0, 300) }).catch(() => {});
+      process.exitCode = 1;
+    }
+  }
+}
+
+const i = process.argv.indexOf("--local");
+if (i < 0 && !SITE) throw new Error("SITE_URL is not set.");
+await (i > 0 ? local(process.argv[i + 1]) : queue());
