@@ -37,8 +37,18 @@ function Captions({ beat }: { beat: Beat }) {
   if (!words.length) return null;
   let at = words.findIndex((x) => t < x.to);
   if (at < 0) at = words.length - 1;
-  const start = Math.floor(at / CHUNK) * CHUNK;
-  const chunk = words.slice(start, start + CHUNK);
+  // Groups of up to three words that never run past the end of a sentence.
+  const starts = [0];
+  for (let i = 0, n = 0; i < words.length - 1; i++) {
+    n++;
+    if (n >= CHUNK || /[.!?]["')]?$/.test(words[i]!.w)) {
+      starts.push(i + 1);
+      n = 0;
+    }
+  }
+  const start = starts.filter((s) => s <= at).pop() ?? 0;
+  const end = starts.find((s) => s > at) ?? words.length;
+  const chunk = words.slice(start, end);
   const pop = interpolate(t - chunk[0]!.from, [0, 0.09], [0.86, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
     <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: "center", paddingBottom: 430 }}>
