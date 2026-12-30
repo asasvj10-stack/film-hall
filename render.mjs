@@ -146,6 +146,7 @@ async function film(job, file, clip, outFile) {
       await writeFile(path.join(pub, `${i}-photo.jpg`), await file(b.photo));
       beat.photo = `job/${i}-photo.jpg`;
       if (b.photoFull === true) beat.photoFull = true;
+      if (b.photoOnly === true) beat.photoOnly = true;
     }
     if (b.back && b.front) {
       if (typeof b.move === "string") beat.move = b.move;

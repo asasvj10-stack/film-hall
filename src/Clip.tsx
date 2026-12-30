@@ -32,6 +32,8 @@ export type Beat = {
   /** A real archive photograph laid over the scene for a moment, or filling the screen. */
   photo?: string;
   photoFull?: boolean;
+  /** The photograph is the whole scene (the photographs-first look), not a print laid over a drawing. */
+  photoOnly?: boolean;
   /** Short sound effects for this scene, by file. */
   sfx?: string;
   /** Real footage look: a video file and its length. */
@@ -326,19 +328,29 @@ function Print({ beat, n }: { beat: Beat; n: number }) {
   const f = useCurrentFrame();
   const len = framesOf(beat);
   if (!beat.photo) return null;
-  const inAt = Math.min(Math.round(len * 0.22), 24);
+  // A photograph that is the whole scene is there from the first frame; one laid over a drawing lands a moment in.
+  const inAt = beat.photoOnly ? 0 : Math.min(Math.round(len * 0.22), 24);
   const outAt = len - 8;
   if (f < inAt || (f > outAt && !beat.photoFull)) return null;
   if (beat.photoFull) {
     // A picture strong enough for the whole screen: it takes over the scene, with a slow move across it.
-    const on = interpolate(f, [inAt, inAt + 8], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+    const on = beat.photoOnly ? 1 : interpolate(f, [inAt, inAt + 8], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+    // As a whole scene it is filmed like a rostrum camera: a slow travel across the picture so a wide photograph is seen
+    // from one side to the other, and on a long scene a cut to a closer look halfway.
+    const cutIn = beat.photoOnly && len > 3.4 * FPS && f >= Math.round(len / 2);
+    const across = interpolate(f, [0, len], n % 2 ? [18, 82] : [82, 18]);
     const z = interpolate(f, [inAt, len], n % 2 ? [1.12, 1.0] : [1.0, 1.12]);
     const x = interpolate(f, [inAt, len], n % 2 ? [-18, 18] : [18, -18]);
     return (
       <AbsoluteFill style={{ opacity: on, backgroundColor: "#0c0b0a" }}>
         <Img src={staticFile(beat.photo)} style={{ ...fill, transform: "scale(1.25)", filter: "blur(36px) brightness(0.55) saturate(0.8)" }} />
         <AbsoluteFill style={{ justifyContent: "flex-start", paddingTop: 200 }}>
-          <Img src={staticFile(beat.photo)} style={{ width: "100%", height: 1120, objectFit: "cover", transform: `scale(${z}) translateX(${x}px)`, filter: "contrast(1.06)", boxShadow: "0 30px 80px rgba(0,0,0,0.6)" }} />
+          <div style={{ width: "100%", height: 1120, overflow: "hidden", boxShadow: "0 30px 80px rgba(0,0,0,0.6)" }}>
+            <Img
+              src={staticFile(beat.photo)}
+              style={{ width: "100%", height: 1120, objectFit: "cover", objectPosition: beat.photoOnly ? `${across}% 40%` : undefined, transform: beat.photoOnly ? `scale(${(cutIn ? 1.22 : 1.02) + (f / len) * 0.06})` : `scale(${z}) translateX(${x}px)`, filter: "contrast(1.06)" }}
+            />
+          </div>
         </AbsoluteFill>
         <Film />
       </AbsoluteFill>
