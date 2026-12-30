@@ -20,7 +20,8 @@ jobs:
     # Only this repository runs it, never a copy.
     if: github.repository_id == 1516884095 && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # A short video takes a few minutes. A long widescreen film (about nine minutes) can take most of an hour.
+    timeout-minutes: 120
     steps:
       - id: ask
         run: |

@@ -2,7 +2,7 @@
   "name": "film-hall",
   "private": true,
   "type": "module",
-  "description": "Builds short narrated videos: Kokoro reads each line aloud, Remotion times the captions and renders the film. Runs on GitHub Actions.",
+  "description": "Builds narrated videos, short and long: Kokoro reads each line aloud, Remotion times the captions and renders the film. Runs on GitHub Actions.",
   "scripts": {
     "film": "node render.mjs",
     "studio": "remotion studio src/index.tsx"

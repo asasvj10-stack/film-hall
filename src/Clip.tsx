@@ -1,8 +1,16 @@
+import { createContext, useContext } from "react";
 import { AbsoluteFill, Audio, Easing, Img, Loop, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
 import { loadFont } from "@remotion/google-fonts/Anton";
+import { loadFont as loadBody } from "@remotion/google-fonts/Inter";
 import { evolvePath, getLength, getPointAtLength, getTangentAtLength } from "@remotion/paths";
 
 const { fontFamily } = loadFont("normal", { weights: ["400"], subsets: ["latin"] });
+/** The quieter face for the long film's lower-third captions. */
+const { fontFamily: bodyFont } = loadBody("normal", { weights: ["600"], subsets: ["latin"] });
+
+/** The size of the picture a scene is drawn for. A tall video is 1080 by 1920; a widescreen one is 1920 by 1080. */
+const Stage = createContext({ w: 1080, h: 1920 });
+const WIDE = { w: 1920, h: 1080 };
 
 export const FPS = 30;
 /** A short breath after each line, so beats do not run into each other. */
@@ -39,8 +47,17 @@ export type Beat = {
   /** Real footage look: a video file and its length. */
   video?: string;
   videoSeconds?: number;
+  /** The drawn layers of this scene are widescreen (1920 by 1080). In a tall video they sit in a panel. */
+  wide?: boolean;
+  /** The photograph's width divided by its height, when known. */
+  ratio?: number;
+  /** The same photograph as the scene before: show a different part of it. */
+  again?: boolean;
 };
-export type ClipProps = { beats: Beat[]; ink: string; paper: string; finish?: string; banner?: string };
+export type ClipProps = { beats: Beat[]; ink: string; paper: string; finish?: string; banner?: string; tag?: string };
+/** A chapter of a long film: its title and the scene it starts on. */
+export type Chapter = { title: string; from: number };
+export type LongProps = { beats: Beat[]; ink: string; paper: string; finish?: string; chapters?: Chapter[] };
 
 const framesOf = (b: Beat) => Math.round((b.seconds + GAP) * FPS);
 export const totalFrames = (beats: Beat[]) => beats.reduce((n, b) => n + framesOf(b), 0);
@@ -131,6 +148,7 @@ function AirBehind(_: { fx: string[]; n: number }) {
 /** Things in the air in front of everything: rain, snow, embers, tracer fire, the flash of guns. */
 function AirInFront({ fx, n }: { fx: string[]; n: number }) {
   const f = useCurrentFrame();
+  const { w, h } = useContext(Stage);
   // A gun flash about every second and a half, never faster, and soft, so the video is comfortable to watch.
   const beat = f % 46;
   const flash = fx.includes("flash") ? Math.max(0, 1 - beat / 7) * 0.34 : 0;
@@ -139,20 +157,20 @@ function AirInFront({ fx, n }: { fx: string[]; n: number }) {
       {fx.includes("rain") &&
         many(90).map((i) => {
           const speed = 46 + rnd(i) * 22;
-          const y = ((rnd(i * 3 + n) * 2200 + f * speed) % 2200) - 150;
-          return <div key={`r${i}`} style={{ position: "absolute", left: rnd(i * 13 + n) * 1300 - 100 - y * 0.12, top: y, width: 3, height: 70 + rnd(i * 2) * 50, background: "rgba(225,235,245,0.5)", transform: "rotate(7deg)" }} />;
+          const y = ((rnd(i * 3 + n) * (h + 280) + f * speed) % (h + 280)) - 150;
+          return <div key={`r${i}`} style={{ position: "absolute", left: rnd(i * 13 + n) * (w + 220) - 100 - y * 0.12, top: y, width: 3, height: 70 + rnd(i * 2) * 50, background: "rgba(225,235,245,0.5)", transform: "rotate(7deg)" }} />;
         })}
       {fx.includes("snow") &&
         many(70).map((i) => {
-          const y = ((rnd(i * 3 + n) * 2100 + f * (5 + rnd(i) * 5)) % 2100) - 80;
+          const y = ((rnd(i * 3 + n) * (h + 180) + f * (5 + rnd(i) * 5)) % (h + 180)) - 80;
           const r = 6 + rnd(i * 4) * 10;
-          return <div key={`w${i}`} style={{ position: "absolute", left: rnd(i * 17 + n) * 1080 + Math.sin(f / 22 + i) * 26, top: y, width: r, height: r, borderRadius: "50%", background: "rgba(255,255,255,0.86)", filter: "blur(1px)" }} />;
+          return <div key={`w${i}`} style={{ position: "absolute", left: rnd(i * 17 + n) * w + Math.sin(f / 22 + i) * 26, top: y, width: r, height: r, borderRadius: "50%", background: "rgba(255,255,255,0.86)", filter: "blur(1px)" }} />;
         })}
       {fx.includes("embers") &&
         many(34).map((i) => {
           const life = 110 + rnd(i) * 80;
           const t = ((f + rnd(i * 5 + n) * life) % life) / life;
-          return <div key={`e${i}`} style={{ position: "absolute", left: rnd(i * 19 + n) * 1080 + Math.sin(f / 14 + i) * 30, top: 1500 - t * 1300, width: 7, height: 7, borderRadius: "50%", background: "#ffb040", boxShadow: "0 0 12px 4px rgba(255,140,40,0.7)", opacity: 1 - t }} />;
+          return <div key={`e${i}`} style={{ position: "absolute", left: rnd(i * 19 + n) * w + Math.sin(f / 14 + i) * 30, top: h - 420 - t * (h - 620), width: 7, height: 7, borderRadius: "50%", background: "#ffb040", boxShadow: "0 0 12px 4px rgba(255,140,40,0.7)", opacity: 1 - t }} />;
         })}
       {flash > 0 && <AbsoluteFill style={{ background: "radial-gradient(ellipse at 50% 58%, rgba(255,226,160,1), rgba(255,200,120,0) 70%)", opacity: flash }} />}
     </AbsoluteFill>
@@ -210,10 +228,11 @@ const SIDE: Record<string, string> = { red: "#c93a2e", blue: "#2f62a3" };
 /** Map arrows that draw themselves on, one after another, each with a head that leads the line. */
 function Arrows({ arrows, len }: { arrows: { d: string; side: string }[]; len: number }) {
   const f = useCurrentFrame();
+  const { w, h } = useContext(Stage);
   const start = Math.round(len * 0.12);
   const each = Math.max(12, Math.round((len * 0.7) / arrows.length));
   return (
-    <svg viewBox="0 0 1080 1920" style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
+    <svg viewBox={`0 0 ${w} ${h}`} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
       {arrows.map((a, i) => {
         let total = 0;
         try {
@@ -383,15 +402,53 @@ function Banner({ text }: { text: string }) {
 /** How long one scene keeps showing under the next, for a soft cut. */
 const BLEND = 7;
 
+/**
+ * A widescreen drawn scene inside a tall video (the short cut of a long film): the whole scene, arrows and all, sits in a
+ * panel across the screen, over a dark blurred copy of its own scenery.
+ */
+function WidePanel({ beat, n, finish }: { beat: Beat; n: number; finish?: string }) {
+  // A map is shown whole, edge to edge. Anything else is shown larger, with its far left and right left out.
+  const k = beat.shot === "map" ? 1080 / WIDE.w : 0.8;
+  return (
+    <AbsoluteFill style={{ backgroundColor: "#0c0b0a" }}>
+      <Img src={staticFile(beat.back!)} style={{ ...fill, transform: "scale(1.25)", filter: "blur(36px) brightness(0.5) saturate(0.8)" }} />
+      <div style={{ position: "absolute", left: 0, top: 200 + Math.round((1120 - WIDE.h * k) / 2), width: 1080, height: WIDE.h * k, overflow: "hidden", boxShadow: "0 30px 80px rgba(0,0,0,0.6)" }}>
+        <div style={{ position: "absolute", left: (1080 - WIDE.w * k) / 2, top: 0, width: WIDE.w, height: WIDE.h, transform: `scale(${k})`, transformOrigin: "0 0", overflow: "hidden" }}>
+          <Stage.Provider value={WIDE}>
+            <Picture beat={beat} n={n} finish={finish} />
+          </Stage.Provider>
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+/** A few words at the end of a short cut, pointing to the full film. */
+function Tag({ text, total }: { text: string; total: number }) {
+  const f = useCurrentFrame();
+  const from = Math.max(0, total - 84);
+  const show = interpolate(f, [from, from + 8], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  if (!text || show <= 0) return null;
+  return (
+    <AbsoluteFill style={{ alignItems: "center", paddingTop: 250, opacity: show }}>
+      <div style={{ fontFamily, fontSize: 64, lineHeight: 1.05, textTransform: "uppercase", textAlign: "center", color: "#111", background: "#ffd84a", padding: "12px 30px", maxWidth: 900, boxShadow: "0 10px 0 rgba(0,0,0,0.35)" }}>{text}</div>
+    </AbsoluteFill>
+  );
+}
+
 function Scene({ beat, n, finish }: { beat: Beat; n: number; finish?: string }) {
   const frame = useCurrentFrame();
   const len = framesOf(beat);
   return (
     <AbsoluteFill style={{ opacity: n === 0 ? 1 : interpolate(frame, [0, BLEND], [0, 1], { extrapolateRight: "clamp" }) }}>
       {/* A long scene gets a second shot: the picture punches in halfway, so something changes every two to four seconds. */}
-      <AbsoluteFill style={{ transform: len > 3.4 * FPS && frame >= Math.round(len / 2) && !beat.video && beat.shot !== "map" ? `scale(1.16) translateY(${n % 2 ? -26 : 20}px)` : undefined }}>
-        <Picture beat={beat} n={n} finish={finish} />
-      </AbsoluteFill>
+      {beat.wide && beat.back && beat.front ? (
+        <WidePanel beat={beat} n={n} finish={finish} />
+      ) : (
+        <AbsoluteFill style={{ transform: len > 3.4 * FPS && frame >= Math.round(len / 2) && !beat.video && beat.shot !== "map" ? `scale(1.16) translateY(${n % 2 ? -26 : 20}px)` : undefined }}>
+          <Picture beat={beat} n={n} finish={finish} />
+        </AbsoluteFill>
+      )}
       <Print beat={beat} n={n} />
       <Audio src={staticFile(beat.audio)} />
       {beat.sfx && <Audio src={staticFile(beat.sfx)} volume={0.5} />}
@@ -400,7 +457,7 @@ function Scene({ beat, n, finish }: { beat: Beat; n: number; finish?: string }) 
   );
 }
 
-export function Clip({ beats, paper, finish, banner }: ClipProps) {
+export function Clip({ beats, paper, finish, banner, tag }: ClipProps) {
   let from = 0;
   return (
     <AbsoluteFill style={{ backgroundColor: paper }}>
@@ -414,6 +471,166 @@ export function Clip({ beats, paper, finish, banner }: ClipProps) {
           </Sequence>
         );
       })}
+      {tag ? <Tag text={tag} total={totalFrames(beats)} /> : null}
     </AbsoluteFill>
+  );
+}
+
+/* ───────── The long film: widescreen, chapters, lower-third captions ───────── */
+
+/** How long a chapter card holds the screen (1.5 seconds). */
+export const CARD = 45;
+
+/** Where every scene and chapter card starts, in frames. The builder script does the same sum to cut the film into parts. */
+export function longPlan(beats: Beat[], chapters: Chapter[] = []) {
+  const starts = new Map<number, string>();
+  for (const c of chapters) if (Number.isInteger(c.from) && c.from > 0 && c.from < beats.length && !starts.has(c.from)) starts.set(c.from, String(c.title ?? ""));
+  const at: number[] = [];
+  const cards: { at: number; title: string; beat: number; n: number }[] = [];
+  let t = 0;
+  for (const [i, b] of beats.entries()) {
+    if (starts.has(i)) {
+      cards.push({ at: t, title: starts.get(i)!, beat: i, n: cards.length + 2 });
+      t += CARD;
+    }
+    at.push(t);
+    t += framesOf(b);
+  }
+  return { at, cards, total: t };
+}
+
+/** Lower-third captions: a phrase at a time, two lines at most, the spoken word lit, well inside the safe area. */
+function LowerThird({ beat }: { beat: Beat }) {
+  const t = useCurrentFrame() / FPS;
+  const words = timeWords(beat);
+  if (!words.length) return null;
+  let at = words.findIndex((x) => t < x.to);
+  if (at < 0) at = words.length - 1;
+  // A phrase ends at the end of a sentence, at a comma once it is long enough, or before it would pass 58 letters.
+  const starts = [0];
+  for (let i = 0, n = 0; i < words.length - 1; i++) {
+    n += words[i]!.w.length + 1;
+    const w = words[i]!.w;
+    if (/[.!?]["')]?$/.test(w) || (n >= 30 && /[,;:]$/.test(w)) || n + words[i + 1]!.w.length > 58) {
+      starts.push(i + 1);
+      n = 0;
+    }
+  }
+  const start = starts.filter((s) => s <= at).pop() ?? 0;
+  const end = starts.find((s) => s > at) ?? words.length;
+  const chunk = words.slice(start, end);
+  const on = interpolate(t - chunk[0]!.from, [0, 0.12], [0.4, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  return (
+    <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: "center", paddingBottom: 78 }}>
+      <div style={{ fontFamily: bodyFont, fontWeight: 600, fontSize: 48, lineHeight: 1.24, textAlign: "center", maxWidth: 1240, padding: "10px 28px 13px", borderRadius: 10, background: "rgba(12,11,10,0.66)", textWrap: "balance", opacity: on }}>
+        {chunk.map((x, i) => (
+          <span key={start + i} style={{ color: start + i === at ? "#ffd84a" : "#ffffff" }}>
+            {x.w}
+            {i < chunk.length - 1 ? " " : ""}
+          </span>
+        ))}
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+/**
+ * A photograph as a whole widescreen scene, filmed like a rostrum camera: a slow travel across the picture, a cut to a
+ * second, closer framing on a long scene, and a different framing when the scene before showed the same photograph.
+ * A tall or square photograph is not stretched: it stands in the middle over a dark blurred copy of itself.
+ */
+function Rostrum({ beat, n }: { beat: Beat; n: number }) {
+  const f = useCurrentFrame();
+  const { w, h } = useContext(Stage);
+  const len = framesOf(beat);
+  const p = len > 1 ? f / len : 0;
+  const ratio = beat.ratio && beat.ratio > 0.2 && beat.ratio < 6 ? beat.ratio : 1.5;
+  const dir = n % 2 ? 1 : -1;
+  const cut = len > 5.2 * FPS && f >= Math.round(len * 0.52);
+  // Two framings: the whole picture drifting, and a closer look at one side of it.
+  const close = beat.again ? !cut : cut;
+  const side = beat.again ? -dir : dir;
+  const x = close ? 50 + side * (22 - p * 8) : 50 - dir * 14 + dir * 28 * p;
+  const y = close ? 36 + p * 6 : 38 + p * 8;
+  const z = close ? 1.3 + p * 0.07 : dir > 0 ? 1.03 + p * 0.07 : 1.1 - p * 0.07;
+  const src = staticFile(beat.photo!);
+  const picture = { width: "100%", height: "100%", objectFit: "cover", objectPosition: `${x}% ${y}%`, transform: `scale(${z})`, transformOrigin: `${x}% ${y}%`, filter: "contrast(1.06)" } as const;
+  if (ratio >= 1.2) {
+    return (
+      <AbsoluteFill style={{ backgroundColor: "#0c0b0a", overflow: "hidden" }}>
+        <Img src={src} style={picture} />
+        <Film />
+      </AbsoluteFill>
+    );
+  }
+  const panel = Math.round(Math.max(h * ratio, w * 0.44));
+  return (
+    <AbsoluteFill style={{ backgroundColor: "#0c0b0a", overflow: "hidden" }}>
+      <Img src={src} style={{ ...fill, transform: `scale(${1.25 + p * 0.05})`, filter: "blur(40px) brightness(0.5) saturate(0.8)" }} />
+      <div style={{ position: "absolute", left: (w - panel) / 2, top: 0, width: panel, height: h, overflow: "hidden", boxShadow: "0 0 90px rgba(0,0,0,0.7)" }}>
+        <Img src={src} style={{ ...picture, objectPosition: `50% ${close ? 22 + p * 6 : 30 + p * 14}%`, transformOrigin: `50% ${close ? 25 : 40}%`, transform: `scale(${close ? 1.24 + p * 0.05 : 1.0 + p * 0.05})` }} />
+      </div>
+      <Film />
+    </AbsoluteFill>
+  );
+}
+
+/** One scene of the long film: a photograph or a drawn scene full frame, the voice, and the caption under it. */
+function LongScene({ beat, n, finish, first }: { beat: Beat; n: number; finish?: string; first: boolean }) {
+  const frame = useCurrentFrame();
+  const len = framesOf(beat);
+  const drawn = Boolean(beat.back && beat.front);
+  return (
+    <AbsoluteFill style={{ opacity: first ? 1 : interpolate(frame, [0, BLEND], [0, 1], { extrapolateRight: "clamp" }) }}>
+      {beat.photo && !drawn ? (
+        <Rostrum beat={beat} n={n} />
+      ) : (
+        // A long drawn scene gets a second, closer shot halfway, as in the short videos. Maps hold still so their arrows read.
+        <AbsoluteFill style={{ transform: drawn && len > 5.2 * FPS && frame >= Math.round(len * 0.52) && beat.shot !== "map" ? `scale(1.14) translateY(${n % 2 ? -14 : 10}px)` : undefined }}>
+          <Picture beat={beat} n={n} finish={finish} />
+        </AbsoluteFill>
+      )}
+      <Audio src={staticFile(beat.audio)} />
+      {beat.sfx && <Audio src={staticFile(beat.sfx)} volume={0.5} />}
+      {frame < len && <LowerThird beat={beat} />}
+    </AbsoluteFill>
+  );
+}
+
+/** A chapter card: the chapter's title over a dark, soft copy of the picture that comes next. */
+function Card({ title, n, beat }: { title: string; n: number; beat: Beat }) {
+  const f = useCurrentFrame();
+  const show = Math.min(interpolate(f, [0, 7], [0, 1], { extrapolateRight: "clamp" }), interpolate(f, [CARD, CARD + BLEND], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }));
+  const under = beat.photo ?? beat.back ?? beat.img;
+  const text = title.trim().slice(0, 60);
+  return (
+    <AbsoluteFill style={{ backgroundColor: "#0c0b0a", opacity: show, overflow: "hidden" }}>
+      {under ? <Img src={staticFile(under)} style={{ ...fill, transform: `scale(${1.2 + f * 0.0012})`, filter: "blur(22px) brightness(0.42) saturate(0.7)" }} /> : null}
+      <AbsoluteFill style={{ justifyContent: "center", alignItems: "center", padding: "0 220px" }}>
+        <div style={{ fontFamily: bodyFont, fontWeight: 600, fontSize: 30, letterSpacing: 10, color: "#d8c79a" }}>{`PART ${n}`}</div>
+        <div style={{ width: interpolate(f, [2, 18], [0, 150], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) }), height: 4, background: "#ffd84a", margin: "26px 0 30px" }} />
+        <div style={{ fontFamily, fontSize: text.length > 34 ? 84 : 112, lineHeight: 1.06, textTransform: "uppercase", textAlign: "center", color: "#f4efe2", textWrap: "balance", textShadow: "0 6px 0 rgba(0,0,0,0.4)" }}>{text}</div>
+      </AbsoluteFill>
+    </AbsoluteFill>
+  );
+}
+
+export function Long({ beats, finish, chapters }: LongProps) {
+  const plan = longPlan(beats, chapters);
+  return (
+    <Stage.Provider value={WIDE}>
+      <AbsoluteFill style={{ backgroundColor: "#0c0b0a" }}>
+        {beats.map((b, i) => (
+          <Sequence key={i} from={plan.at[i]!} durationInFrames={framesOf(b) + (i < beats.length - 1 ? BLEND : 0)}>
+            <LongScene beat={b} n={i} finish={finish} first={i === 0} />
+          </Sequence>
+        ))}
+        {plan.cards.map((c) => (
+          <Sequence key={`c${c.beat}`} from={c.at} durationInFrames={CARD + BLEND}>
+            <Card title={c.title} n={c.n} beat={beats[c.beat]!} />
+          </Sequence>
+        ))}
+      </AbsoluteFill>
+    </Stage.Provider>
   );
 }
