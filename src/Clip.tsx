@@ -118,43 +118,12 @@ const rnd = (seed: number) => {
 };
 const many = (count: number) => Array.from({ length: count }, (_, i) => i);
 
-/** Things in the air behind the subject: smoke, dust, cloud, searchlights. */
-function AirBehind({ fx, n }: { fx: string[]; n: number }) {
-  const f = useCurrentFrame();
-  return (
-    <AbsoluteFill>
-      {fx.includes("clouds") &&
-        many(5).map((i) => {
-          const w = 380 + rnd(i + n) * 320;
-          const x = ((rnd(i * 3 + n) * 1500 + f * (0.5 + rnd(i) * 0.5)) % 1700) - 400;
-          return <div key={`c${i}`} style={{ position: "absolute", left: x, top: 150 + rnd(i * 7) * 520, width: w, height: w * 0.28, borderRadius: "50%", background: "rgba(255,255,255,0.5)", filter: "blur(28px)" }} />;
-        })}
-      {fx.includes("searchlight") &&
-        many(3).map((i) => (
-          <div
-            key={`s${i}`}
-            style={{ position: "absolute", left: 180 + i * 330, bottom: 380, width: 90, height: 1700, transformOrigin: "50% 100%", transform: `rotate(${Math.sin(f / (38 + i * 9) + i * 2) * 24}deg)`, background: "linear-gradient(0deg, rgba(255,250,220,0.55), rgba(255,250,220,0))", clipPath: "polygon(42% 100%, 58% 100%, 100% 0, 0 0)", filter: "blur(6px)" }}
-          />
-        ))}
-      {fx.includes("smoke") &&
-        many(16).map((i) => {
-          const life = 150 + rnd(i) * 90;
-          const t = ((f + rnd(i * 5 + n) * life) % life) / life;
-          const size = 120 + t * 420;
-          return (
-            <div
-              key={`m${i}`}
-              style={{ position: "absolute", left: 300 + rnd(i * 11 + n) * 480 + t * 160 - size / 2, top: 1120 - t * 950 - size / 2, width: size, height: size, borderRadius: "50%", background: "rgba(38,36,34,0.55)", opacity: Math.sin(Math.PI * Math.min(1, t * 1.15)) * 0.75, filter: "blur(34px)" }}
-            />
-          );
-        })}
-      {fx.includes("dust") &&
-        many(9).map((i) => {
-          const x = ((rnd(i + n * 3) * 1500 + f * (1.2 + rnd(i * 2))) % 1700) - 350;
-          return <div key={`d${i}`} style={{ position: "absolute", left: x, top: 1020 + rnd(i * 9) * 330, width: 520, height: 190, borderRadius: "50%", background: "rgba(196,170,128,0.42)", filter: "blur(40px)" }} />;
-        })}
-    </AbsoluteFill>
-  );
+/**
+ * Smoke, dust, cloud and searchlights used to be added here as soft blobs. The builder cannot know where the fire or the
+ * ground is in a drawing, so they floated in the wrong place. The Animator now draws them, in ink, attached to their source.
+ */
+function AirBehind(_: { fx: string[]; n: number }) {
+  return null;
 }
 
 /** Things in the air in front of everything: rain, snow, embers, tracer fire, the flash of guns. */
@@ -182,14 +151,6 @@ function AirInFront({ fx, n }: { fx: string[]; n: number }) {
           const life = 110 + rnd(i) * 80;
           const t = ((f + rnd(i * 5 + n) * life) % life) / life;
           return <div key={`e${i}`} style={{ position: "absolute", left: rnd(i * 19 + n) * 1080 + Math.sin(f / 14 + i) * 30, top: 1500 - t * 1300, width: 7, height: 7, borderRadius: "50%", background: "#ffb040", boxShadow: "0 0 12px 4px rgba(255,140,40,0.7)", opacity: 1 - t }} />;
-        })}
-      {fx.includes("tracers") &&
-        many(7).map((i) => {
-          const life = 26 + rnd(i) * 14;
-          const t = ((f + rnd(i * 5 + n) * 60) % (life + 24)) / life;
-          if (t > 1) return null;
-          const dir = i % 2 ? 1 : -1;
-          return <div key={`t${i}`} style={{ position: "absolute", left: (dir > 0 ? -100 : 1180) + dir * t * 1300, top: 520 + rnd(i * 23 + n) * 560 - t * 180, width: 130, height: 5, borderRadius: 3, background: "linear-gradient(90deg, rgba(255,230,150,0), #ffe9a8)", transform: `rotate(${dir > 0 ? -8 : 188}deg)`, boxShadow: "0 0 10px 2px rgba(255,200,90,0.8)" }} />;
         })}
       {flash > 0 && <AbsoluteFill style={{ background: "radial-gradient(ellipse at 50% 58%, rgba(255,226,160,1), rgba(255,200,120,0) 70%)", opacity: flash }} />}
     </AbsoluteFill>

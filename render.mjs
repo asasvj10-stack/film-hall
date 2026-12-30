@@ -14,7 +14,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // Where the queue lives. Kept as a repository secret, so it is not in this public code or in the logs.
 const SITE = (process.env.SITE_URL ?? "").replace(/\/$/, "");
 const AUDIENCE = process.env.OIDC_AUDIENCE ?? "film-hall";
-const VOICE = process.env.VOICE ?? "am_michael";
+// The narrator is a blend of several of the free voices, so the channel does not sound like every other one using a stock voice.
+// Written as name:weight pairs. A single name with no weight uses that voice as it is.
+const VOICE = process.env.VOICE ?? "am_michael:5,am_fenrir:3,am_onyx:2";
 const MAX_JOBS = Number(process.env.MAX_JOBS ?? 4);
 const PART = 3_000_000;
 
@@ -62,12 +64,41 @@ async function sound(kind, file) {
   await writeFile(file, Buffer.concat([head, pcm]));
 }
 
+/** Mixes the voices named in VOICE into one set of voice numbers (each voice file is the same size). */
+async function blendVoice() {
+  const parts = VOICE.split(",").map((p) => p.trim().split(":")).map(([name, w]) => ({ name, w: Number(w ?? 1) })).filter((p) => /^[a-z]{2}_[a-z]+$/.test(p.name) && p.w > 0);
+  if (parts.length < 2) return null;
+  const { createRequire } = await import("node:module");
+  const dir = path.join(path.dirname(createRequire(import.meta.url).resolve("kokoro-js")), "..", "voices");
+  const total = parts.reduce((a, p) => a + p.w, 0);
+  let mix;
+  for (const p of parts) {
+    const b = await readFile(path.join(dir, `${p.name}.bin`));
+    const v = new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4);
+    mix ??= new Float32Array(v.length);
+    if (v.length !== mix.length) throw new Error("The voices to blend are not the same size.");
+    for (let i = 0; i < v.length; i++) mix[i] += (v[i] * p.w) / total;
+  }
+  return { mix, first: parts[0].name };
+}
+
 async function speak(text, file, speed = 1.08) {
   if (!tts) {
     const { KokoroTTS } = await import("kokoro-js");
     tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: "q8", device: "cpu" });
+    const blend = await blendVoice();
+    if (blend) {
+      const { Tensor, RawAudio } = await import("@huggingface/transformers");
+      tts.narrator = blend.first;
+      // Same steps the library takes, with the blended voice numbers in place of one voice's.
+      tts.generate_from_ids = async (ids, { speed: sp = 1 } = {}) => {
+        const at = 256 * Math.min(Math.max(ids.dims.at(-1) - 2, 0), 509);
+        const { waveform } = await tts.model({ input_ids: ids, style: new Tensor("float32", blend.mix.slice(at, at + 256), [1, 256]), speed: new Tensor("float32", [sp], [1]) });
+        return new RawAudio(waveform.data, 24000);
+      };
+    }
   }
-  const audio = await tts.generate(text, { voice: VOICE, speed });
+  const audio = await tts.generate(text, { voice: tts.narrator ?? VOICE, speed });
   await audio.save(file);
   return audio.audio.length / audio.sampling_rate;
 }
