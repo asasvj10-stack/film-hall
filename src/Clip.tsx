@@ -1,5 +1,6 @@
-import { AbsoluteFill, Audio, Img, Loop, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Audio, Easing, Img, Loop, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
 import { loadFont } from "@remotion/google-fonts/Anton";
+import { evolvePath, getLength, getPointAtLength, getTangentAtLength } from "@remotion/paths";
 
 const { fontFamily } = loadFont("normal", { weights: ["400"], subsets: ["latin"] });
 
@@ -21,8 +22,16 @@ export type Beat = {
   /** How the subject moves, and what fills the air. */
   move?: string;
   fx?: string[];
-  /** A real archive photograph laid over the scene for a moment. */
+  /** Something very close to the lens, shown out of focus. */
+  near?: string;
+  /** How the scene is framed and how the camera travels. */
+  shot?: string;
+  cam?: string;
+  /** Map arrows, drawn on one after another. */
+  arrows?: { d: string; side: string }[];
+  /** A real archive photograph laid over the scene for a moment, or filling the screen. */
   photo?: string;
+  photoFull?: boolean;
   /** Short sound effects for this scene, by file. */
   sfx?: string;
   /** Real footage look: a video file and its length. */
@@ -233,6 +242,42 @@ function Film() {
   );
 }
 
+const SIDE: Record<string, string> = { red: "#c93a2e", blue: "#2f62a3" };
+
+/** Map arrows that draw themselves on, one after another, each with a head that leads the line. */
+function Arrows({ arrows, len }: { arrows: { d: string; side: string }[]; len: number }) {
+  const f = useCurrentFrame();
+  const start = Math.round(len * 0.12);
+  const each = Math.max(12, Math.round((len * 0.7) / arrows.length));
+  return (
+    <svg viewBox="0 0 1080 1920" style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
+      {arrows.map((a, i) => {
+        let total = 0;
+        try {
+          total = getLength(a.d);
+        } catch {
+          return null;
+        }
+        const t = interpolate(f, [start + i * each, start + (i + 1) * each - 4], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) });
+        if (t <= 0 || total < 20) return null;
+        const { strokeDasharray, strokeDashoffset } = evolvePath(t, a.d);
+        const at = getPointAtLength(a.d, total * t);
+        const tan = getTangentAtLength(a.d, Math.max(1, total * t - 1));
+        const deg = (Math.atan2(tan.y, tan.x) * 180) / Math.PI;
+        const colour = SIDE[a.side] ?? SIDE.red;
+        const line = { fill: "none", strokeLinecap: "round", strokeLinejoin: "round", strokeDasharray, strokeDashoffset } as const;
+        return (
+          <g key={i}>
+            <path d={a.d} stroke="#1d1a16" strokeWidth={30} {...line} />
+            <path d={a.d} stroke={colour} strokeWidth={18} {...line} />
+            <polygon points="-34,-34 40,0 -34,34" fill={colour} stroke="#1d1a16" strokeWidth={7} strokeLinejoin="round" transform={`translate(${at.x} ${at.y}) rotate(${deg})`} />
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 function Picture({ beat, n, finish }: { beat: Beat; n: number; finish?: string }) {
   const frame = useCurrentFrame();
   const len = framesOf(beat);
@@ -250,17 +295,34 @@ function Picture({ beat, n, finish }: { beat: Beat; n: number; finish?: string }
     );
   }
   if (beat.back && beat.front && finish === "film") {
-    // Animated painting: three layers at three speeds, a subject that really moves, and weather between them.
+    // A directed shot: layers at different depths, a camera that travels, focus that falls off, and weather between.
     const fx = beat.fx ?? [];
-    const cam = interpolate(frame, [0, len], n % 3 === 0 ? [1.0, 1.06] : [1.05, 1.0]);
+    const shot = beat.shot ?? "medium";
+    const map = shot === "map";
+    const p = interpolate(frame, [0, len], [0, 1], { extrapolateRight: "clamp", easing: Easing.inOut(Easing.sin) });
+    const cam = beat.cam ?? (n % 2 ? "pull" : "push");
+    // Each layer answers the camera by how near it is: far things barely move, near things sweep past.
+    const layer = (depth: number, base: number) => {
+      const z = cam === "push" ? p : cam === "pull" ? 1 - p : 0.5;
+      const x = cam === "pan-left" ? (p - 0.5) * 2 : cam === "pan-right" ? (0.5 - p) * 2 : 0;
+      const y = cam === "tilt-up" ? (p - 0.5) * 2 : cam === "tilt-down" ? (0.5 - p) * 2 : 0;
+      const drift = cam === "hold" ? (p - 0.5) * 8 * depth * dir : 0;
+      return `translate(${x * 60 * depth + drift}px, ${y * 70 * depth}px) scale(${base + z * 0.11 * depth})`;
+    };
+    const soft = shot === "close" ? { back: 8, mid: 3.5 } : shot === "medium" ? { back: 2.5, mid: 0 } : { back: 0, mid: 0 };
+    const blur = (px: number) => (px ? `blur(${px}px)` : undefined);
     return (
       <AbsoluteFill style={{ backgroundColor: "#000" }}>
-        <AbsoluteFill style={{ transform: `scale(${cam})`, filter: "contrast(1.06) saturate(0.92)" }}>
-          <Img src={staticFile(beat.back)} style={{ ...fill, transform: `scale(1.1) translateX(${interpolate(frame, [0, len], [-14 * dir, 14 * dir])}px)` }} />
-          {beat.mid && <Img src={staticFile(beat.mid)} style={{ ...fill, position: "absolute", inset: 0, transform: `scale(1.08) translateX(${interpolate(frame, [0, len], [26 * dir, -26 * dir])}px)` }} />}
+        <AbsoluteFill style={{ filter: map ? undefined : "contrast(1.05) saturate(0.95)" }}>
+          <Img src={staticFile(beat.back)} style={{ ...fill, transform: layer(0.3, 1.1), filter: blur(soft.back) }} />
+          {beat.mid && <Img src={staticFile(beat.mid)} style={{ ...fill, position: "absolute", inset: 0, transform: layer(0.6, 1.06), filter: blur(soft.mid) }} />}
           <AirBehind fx={fx} n={n} />
-          <Img src={staticFile(beat.front)} style={{ ...fill, position: "absolute", inset: 0, transform: subject(beat.move ?? "still", frame, len, dir), filter: "drop-shadow(0 16px 14px rgba(0,0,0,0.3))" }} />
+          <AbsoluteFill style={{ transform: layer(1, 1) }}>
+            <Img src={staticFile(beat.front)} style={{ ...fill, position: "absolute", inset: 0, transform: map ? undefined : subject(beat.move ?? "still", frame, len, dir), filter: "drop-shadow(0 14px 12px rgba(0,0,0,0.28))" }} />
+            {beat.arrows?.length ? <Arrows arrows={beat.arrows} len={len} /> : null}
+          </AbsoluteFill>
           <AirInFront fx={fx} n={n} />
+          {beat.near && <Img src={staticFile(beat.near)} style={{ ...fill, position: "absolute", inset: 0, transform: layer(2.2, 1.12), filter: "blur(13px) brightness(0.8)" }} />}
         </AbsoluteFill>
         <Film />
       </AbsoluteFill>
@@ -305,7 +367,22 @@ function Print({ beat, n }: { beat: Beat; n: number }) {
   if (!beat.photo) return null;
   const inAt = Math.min(Math.round(len * 0.22), 24);
   const outAt = len - 8;
-  if (f < inAt || f > outAt) return null;
+  if (f < inAt || (f > outAt && !beat.photoFull)) return null;
+  if (beat.photoFull) {
+    // A picture strong enough for the whole screen: it takes over the scene, with a slow move across it.
+    const on = interpolate(f, [inAt, inAt + 8], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+    const z = interpolate(f, [inAt, len], n % 2 ? [1.12, 1.0] : [1.0, 1.12]);
+    const x = interpolate(f, [inAt, len], n % 2 ? [-18, 18] : [18, -18]);
+    return (
+      <AbsoluteFill style={{ opacity: on, backgroundColor: "#0c0b0a" }}>
+        <Img src={staticFile(beat.photo)} style={{ ...fill, transform: "scale(1.25)", filter: "blur(36px) brightness(0.55) saturate(0.8)" }} />
+        <AbsoluteFill style={{ justifyContent: "flex-start", paddingTop: 200 }}>
+          <Img src={staticFile(beat.photo)} style={{ width: "100%", height: 1120, objectFit: "cover", transform: `scale(${z}) translateX(${x}px)`, filter: "contrast(1.06)", boxShadow: "0 30px 80px rgba(0,0,0,0.6)" }} />
+        </AbsoluteFill>
+        <Film />
+      </AbsoluteFill>
+    );
+  }
   const land = interpolate(f, [inAt, inAt + 7], [0, 1], { extrapolateRight: "clamp" });
   const lift = interpolate(f, [outAt - 6, outAt], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   const tilt = (n % 2 ? 1 : -1) * 2.4;
@@ -339,7 +416,7 @@ function Scene({ beat, n, finish }: { beat: Beat; n: number; finish?: string }) 
   return (
     <AbsoluteFill style={{ opacity: n === 0 ? 1 : interpolate(frame, [0, BLEND], [0, 1], { extrapolateRight: "clamp" }) }}>
       {/* A long scene gets a second shot: the picture punches in halfway, so something changes every two to four seconds. */}
-      <AbsoluteFill style={{ transform: len > 3.4 * FPS && frame >= Math.round(len / 2) && !beat.video ? `scale(1.16) translateY(${n % 2 ? -26 : 20}px)` : undefined }}>
+      <AbsoluteFill style={{ transform: len > 3.4 * FPS && frame >= Math.round(len / 2) && !beat.video && beat.shot !== "map" ? `scale(1.16) translateY(${n % 2 ? -26 : 20}px)` : undefined }}>
         <Picture beat={beat} n={n} finish={finish} />
       </AbsoluteFill>
       <Print beat={beat} n={n} />

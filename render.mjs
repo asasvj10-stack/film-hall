@@ -108,15 +108,21 @@ async function film(job, file, clip, outFile) {
       };
       Object.assign(beat, { back: `job/${i}-back.jpg`, front: await layer(b.front, "front") });
       if (b.mid) beat.mid = await layer(b.mid, "mid");
+      if (b.near) beat.near = await layer(b.near, "near");
     }
     beat.sfx = i === 0 ? "job/hit.wav" : "job/whoosh.wav";
     if (b.photo) {
       await writeFile(path.join(pub, `${i}-photo.jpg`), await file(b.photo));
       beat.photo = `job/${i}-photo.jpg`;
+      if (b.photoFull === true) beat.photoFull = true;
     }
     if (b.back && b.front) {
       if (typeof b.move === "string") beat.move = b.move;
       if (Array.isArray(b.fx)) beat.fx = b.fx.filter((x) => typeof x === "string").slice(0, 3);
+      if (typeof b.shot === "string") beat.shot = b.shot;
+      if (typeof b.cam === "string") beat.cam = b.cam;
+      // Map arrows are plain path data and nothing else.
+      if (Array.isArray(b.arrows)) beat.arrows = b.arrows.filter((a) => a && typeof a.d === "string" && a.d.length < 500 && /^[MLQCSTHVZmlqcsthvz0-9\s,.\-]+$/.test(a.d)).slice(0, 5).map((a) => ({ d: a.d, side: a.side === "blue" ? "blue" : "red" }));
     }
     if (b.video) {
       try {
