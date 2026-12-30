@@ -123,7 +123,6 @@ async function film(job, file, clip, outFile) {
   await rm(pub, { recursive: true, force: true });
   await mkdir(pub, { recursive: true });
   await sound("hit", path.join(pub, "hit.wav"));
-  await sound("whoosh", path.join(pub, "whoosh.wav"));
   const beats = [];
   for (const [i, b] of job.beats.entries()) {
     const beat = { img: `job/${i}.jpg`, audio: `job/${i}.wav`, say: b.say };
@@ -141,7 +140,8 @@ async function film(job, file, clip, outFile) {
       if (b.mid) beat.mid = await layer(b.mid, "mid");
       if (b.near) beat.near = await layer(b.near, "near");
     }
-    beat.sfx = i === 0 ? "job/hit.wav" : "job/whoosh.wav";
+    // Only the opening has a sound. The whoosh on every cut was taken out: the owner found it distracting.
+    if (i === 0) beat.sfx = "job/hit.wav";
     if (b.photo) {
       await writeFile(path.join(pub, `${i}-photo.jpg`), await file(b.photo));
       beat.photo = `job/${i}-photo.jpg`;
@@ -165,7 +165,7 @@ async function film(job, file, clip, outFile) {
         console.error(`Scene ${i + 1}: ${e instanceof Error ? e.message : e} Using the still.`);
       }
     }
-    beat.seconds = await speak(b.say, path.join(pub, `${i}.wav`), i === job.beats.length - 1 ? 1.0 : 1.08);
+    beat.seconds = await speak(b.say, path.join(pub, `${i}.wav`), i === job.beats.length - 1 ? 1.06 : 1.13);
     beats.push(beat);
   }
   const inputProps = { beats, ink: job.ink, paper: job.paper, finish: job.finish === "film" ? "film" : "paper", banner: typeof job.banner === "string" ? job.banner.slice(0, 48) : "" };
